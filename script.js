@@ -1,5 +1,6 @@
 const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vToicUZ8Hmh_kzoz-K6Vpy_ci2B4c8-nr5kK-KOVmAEYhS4IJ2PdVh4EgaQvzIrfOTMddlQG6Vp0drm/pub?gid=0&single=true&output=csv";
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const VOWELS = new Set(["A", "E", "I", "O", "U"]);
 const LETTER_POINTS = {
   A: 1, B: 3, C: 3, D: 2, E: 1, F: 4, G: 2, H: 4, I: 1,
   J: 8, K: 5, L: 1, M: 3, N: 1, O: 1, P: 3, Q: 10, R: 1,
@@ -280,7 +281,7 @@ function duplicateAndBump(letter) {
   let candidates = [];
   for (let i = 0; i < ALPHABET.length; i++) {
     const ch = ALPHABET[i];
-    if (ch === letter) continue;
+    if (ch === letter || VOWELS.has(ch)) continue;
     if (pendingCounts[ch] > 0 && !bumpedLetters.has(ch)) {
       const pts = LETTER_POINTS[ch];
       if (pts < minPts) {

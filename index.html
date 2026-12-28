@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>GAME NAME TBD</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header id="top-bar">
+      <div class="stat-box">
+        <span class="stat-label">SCORE</span>
+        <span id="score-value" class="stat-value">0</span>
+      </div>
+      <div class="stat-box">
+        <span class="stat-label">BEST</span>
+        <span id="best-value" class="stat-value">0</span>
+      </div>
+      <div class="controls">
+        <button id="pause-btn" class="hud-btn" type="button">PAUSE</button>
+        <button id="sound-btn" class="hud-btn" type="button">SFX</button>
+        <button id="reset-btn" class="hud-btn" type="button">NEW</button>
+      </div>
+    </header>
+
+    <main id="play-area">
+      <section id="belt-lane" aria-label="LETTER CONVEYOR BELT">
+        <div id="belt-track"></div>
+      </section>
+      <section id="grid-panel" aria-label="WORD ROWS"></section>
+    </main>
+
+    <div id="float-layer"></div>
+
+    <div id="start-overlay">
+      <div class="start-card">
+        <h1 class="game-title">GAME NAME TBD</h1>
+        <div id="start-best" class="start-best">BEST: 0</div>
+        <div id="dict-status" class="dict-status">LOADING WORDS...</div>
+        <div class="rules-list">
+          <div class="rule-item">DRAG LETTERS FROM THE BELT</div>
+          <div class="rule-item">REARRANGE TILES ON THE BOARD</div>
+          <div class="rule-item">NO DISCARDING LETTERS</div>
+          <div class="rule-item">TAP A GREEN ROW TO SCORE</div>
+        </div>
+        <button id="play-btn" class="play-btn" type="button">PLAY</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

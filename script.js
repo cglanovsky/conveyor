@@ -17,12 +17,29 @@ const FALLBACK_WORDS = [
   "STAIR", "STONE", "STORE", "STORY", "STUDY", "SWEET", "TABLE", "THINK",
   "TIGER", "TODAY", "TRACK", "TRAIN", "TRAIL", "WATER", "WORLD", "WRITE"
 ];
+const HINTS = [
+  "Stock up on common letters when you have the chance even if you aren't sure how you'll use them yet.",
+  "Guard L, N, R, S, and T first. Lowest-value consonants are bumped out first when letters go unused.",
+  "Vowels are safe. A, E, I, O, and U can never be bumped, so grab a disappearing consonant first.",
+  "Watch out for Q, Z, J, and X. Letting them pass duplicates them and bumps a 1-point consonant.",
+  "Or duplicate big letters on purpose to set up huge scores, if you can spare the consonant.",
+  "Keep a few open slots for breathing room. With no discard, a full board is hard to rearrange.",
+  "Pull first, sort later. You can swap tiles between any rows, so grab useful letters into open spots.",
+  "Avoid trap tiles. Skip Q or awkward consonants unless you have vowels and open slots ready.",
+  "Hold a green word to upgrade it. Rows wait until tapped, so swap in bigger-point letters first.",
+  "Save extra E's, S's, and endings like -ER, -ED, and -ST for easy clears when space gets tight.",
+  "Any single tile resets all three lights. With two lit, grab one easy letter to save the run.",
+  "No repeating words. If a common word is already used, break it up early for fresh combos.",
+  "Scan your used list for swaps. Changing one letter in an old word can unlock a brand-new score."
+];
 
 const STATS_KEY = "gameNameTbdStatsV1";
 const WORD_CACHE_KEY = "gameNameTbdWordCacheV1";
 const BELT_SPEED = 36;
 const DIVIDER_HEIGHT = 18;
 const DRAG_THRESHOLD = 10;
+const HINT_AUTO_MS = 10000;
+const HINT_INTERACT_MS = 45000;
 
 const appEl = document.getElementById("app");
 const scoreEl = document.getElementById("score-value");
@@ -39,6 +56,22 @@ const gridPanelEl = document.getElementById("grid-panel");
 const floatLayerEl = document.getElementById("float-layer");
 const startOverlayEl = document.getElementById("start-overlay");
 const playBtn = document.getElementById("play-btn");
+const pauseOverlayEl = document.getElementById("pause-overlay");
+const pauseScoreEl = document.getElementById("pause-score");
+const pauseBestEl = document.getElementById("pause-best");
+const hintsPanelEl = document.getElementById("hints-panel");
+const hintCounterEl = document.getElementById("hint-counter");
+const hintPrevBtn = document.getElementById("hint-prev-btn");
+const hintNextBtn = document.getElementById("hint-next-btn");
+const hintsViewportEl = document.getElementById("hints-viewport");
+const hintTrackEl = document.getElementById("hints-track");
+const hintSlidePrev = document.getElementById("hint-slide-prev");
+const hintSlideCurr = document.getElementById("hint-slide-curr");
+const hintSlideNext = document.getElementById("hint-slide-next");
+const hintProgressEl = document.getElementById("hint-progress-fill");
+const usedWordsCountEl = document.getElementById("used-words-count");
+const usedWordsListEl = document.getElementById("used-words-list");
+const resumeBtn = document.getElementById("resume-btn");
 const gameoverOverlayEl = document.getElementById("gameover-overlay");
 const gameoverBestTagEl = document.getElementById("gameover-best-tag");
 const gameoverScoreEl = document.getElementById("gameover-score");
@@ -88,6 +121,12 @@ let lastFrameTime = 0;
 let dragState = null;
 let ghostEl = null;
 let hoveredSlotKey = null;
+
+let hintIndex = 0;
+let hintAutoTimer = null;
+let hintAnimTimer = null;
+let hintPendingDelta = 0;
+let hintDrag = null;
 
 function readStorage(key) {
   try {
@@ -227,6 +266,130 @@ function updateLights() {
   for (let i = 0; i < indicatorLights.length; i++) {
     indicatorLights[i].classList.toggle("is-on", i < idlePasses);
   }
+}
+
+function populateHintSlides() {
+  const len = HINTS.length;
+  const prevIdx = (hintIndex - 1 + len) % len;
+  const nextIdx = (hintIndex + 1) % len;
+  hintSlidePrev.textContent = HINTS[prevIdx];
+  hintSlideCurr.textContent = HINTS[hintIndex];
+  hintSlideNext.textContent = HINTS[nextIdx];
+  hintCounterEl.textContent = `${hintIndex + 1} / ${len}`;
+}
+
+function startHintProgress(durationMs) {
+  hintProgressEl.style.transition = "none";
+  hintProgressEl.style.transform = "scaleX(1)";
+  void hintProgressEl.offsetWidth;
+  hintProgressEl.style.transition = `transform ${durationMs}ms linear`;
+  hintProgressEl.style.transform = "scaleX(0)";
+}
+
+function holdHintProgress() {
+  hintProgressEl.style.transition = "none";
+  hintProgressEl.style.transform = "scaleX(1)";
+}
+
+function cancelHintAuto() {
+  clearTimeout(hintAutoTimer);
+  hintAutoTimer = null;
+}
+
+function finalizeHintSlide() {
+  clearTimeout(hintAnimTimer);
+  hintAnimTimer = null;
+  if (hintPendingDelta !== 0) {
+    hintIndex = (hintIndex + hintPendingDelta + HINTS.length) % HINTS.length;
+    hintPendingDelta = 0;
+  }
+  hintTrackEl.style.transition = "none";
+  hintTrackEl.style.transform = "translate3d(0, 0, 0)";
+  populateHintSlides();
+}
+
+function clearHintTimers() {
+  cancelHintAuto();
+  finalizeHintSlide();
+  holdHintProgress();
+}
+
+function scheduleHintAuto(delayMs) {
+  cancelHintAuto();
+  if (!paused) return;
+  startHintProgress(delayMs);
+  hintAutoTimer = setTimeout(() => {
+    hintAutoTimer = null;
+    if (!paused || hintDrag) return;
+    slideHint(1, false);
+  }, delayMs);
+}
+
+function slideHint(delta, fromUser, currentOffsetPx = 0) {
+  if (hintAnimTimer) {
+    finalizeHintSlide();
+  }
+  hintPendingDelta = delta;
+  hintTrackEl.style.transition = "none";
+  hintTrackEl.style.transform = `translate3d(${currentOffsetPx}px, 0, 0)`;
+  void hintTrackEl.offsetWidth;
+  const target = delta > 0 ? "-100%" : "100%";
+  hintTrackEl.style.transition = "transform 280ms cubic-bezier(0.22, 0.8, 0.25, 1)";
+  hintTrackEl.style.transform = `translate3d(${target}, 0, 0)`;
+  hintAnimTimer = setTimeout(() => {
+    finalizeHintSlide();
+  }, 290);
+  if (paused) {
+    scheduleHintAuto(fromUser ? HINT_INTERACT_MS : HINT_AUTO_MS);
+  }
+}
+
+function renderUsedWords() {
+  const words = Array.from(usedWords).sort();
+  usedWordsCountEl.textContent = String(words.length);
+  usedWordsListEl.innerHTML = "";
+  if (words.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "used-words-empty";
+    empty.textContent = "NO WORDS USED YET";
+    usedWordsListEl.appendChild(empty);
+    return;
+  }
+  const grid = document.createElement("div");
+  grid.className = "used-words-grid";
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const chip = document.createElement("div");
+    chip.className = "used-word-chip";
+    chip.innerHTML = `<span class="used-word-text">${w}</span><span class="used-word-pts">${scoreWord(w)}</span>`;
+    grid.appendChild(chip);
+  }
+  usedWordsListEl.appendChild(grid);
+  usedWordsListEl.scrollTop = 0;
+}
+
+function openPause() {
+  if (!gameStarted || gameOver || paused) return;
+  cancelDrag();
+  paused = true;
+  lastFrameTime = 0;
+  pauseScoreEl.textContent = String(score);
+  pauseBestEl.textContent = String(highScore);
+  renderUsedWords();
+  finalizeHintSlide();
+  pauseOverlayEl.classList.remove("is-hidden");
+  updateHud();
+  scheduleHintAuto(HINT_AUTO_MS);
+}
+
+function closePause() {
+  if (!paused) return;
+  hintDrag = null;
+  clearHintTimers();
+  paused = false;
+  lastFrameTime = 0;
+  pauseOverlayEl.classList.add("is-hidden");
+  updateHud();
 }
 
 function initPendingCounts() {
@@ -669,6 +832,7 @@ function triggerGameOver() {
   if (gameOver) return;
   gameOver = true;
   cancelDrag();
+  if (paused) closePause();
   playGameOverSound();
   gameoverScoreEl.textContent = `SCORE: ${score}`;
   gameoverBestEl.textContent = `BEST: ${highScore}`;
@@ -812,6 +976,15 @@ function onPointerDown(e) {
 }
 
 function onPointerMove(e) {
+  if (hintDrag && e.pointerId === hintDrag.pointerId) {
+    e.preventDefault();
+    const dx = e.clientX - hintDrag.startX;
+    hintDrag.dx = dx;
+    hintTrackEl.style.transition = "none";
+    hintTrackEl.style.transform = `translate3d(${dx}px, 0, 0)`;
+    return;
+  }
+
   if (!dragState || e.pointerId !== dragState.pointerId) return;
   e.preventDefault();
   if (!dragState.moved) {
@@ -831,7 +1004,30 @@ function onPointerMove(e) {
   updateHover(pos.x, pos.y);
 }
 
+function finishHintSwipe(e) {
+  if (!hintDrag || e.pointerId !== hintDrag.pointerId) return;
+  const dx = hintDrag.dx;
+  hintDrag = null;
+  if (!paused) return;
+  const width = hintsViewportEl.clientWidth || 240;
+  const threshold = Math.max(36, width * 0.22);
+  if (dx <= -threshold) {
+    slideHint(1, true, dx);
+  } else if (dx >= threshold) {
+    slideHint(-1, true, dx);
+  } else {
+    hintTrackEl.style.transition = "transform 220ms cubic-bezier(0.22, 0.8, 0.25, 1)";
+    hintTrackEl.style.transform = "translate3d(0, 0, 0)";
+    scheduleHintAuto(HINT_INTERACT_MS);
+  }
+}
+
 function finishDrag(e) {
+  if (hintDrag && e.pointerId === hintDrag.pointerId) {
+    finishHintSwipe(e);
+    return;
+  }
+
   if (!dragState || e.pointerId !== dragState.pointerId) return;
   const state = dragState;
   dragState = null;
@@ -899,6 +1095,14 @@ function finishDrag(e) {
 }
 
 function cancelDrag(e) {
+  if (hintDrag && (!e || e.pointerId === hintDrag.pointerId)) {
+    hintDrag = null;
+    hintTrackEl.style.transition = "transform 220ms cubic-bezier(0.22, 0.8, 0.25, 1)";
+    hintTrackEl.style.transform = "translate3d(0, 0, 0)";
+    if (paused) scheduleHintAuto(HINT_INTERACT_MS);
+    if (e) return;
+  }
+
   if (!dragState || (e && e.pointerId !== dragState.pointerId)) return;
   const state = dragState;
   dragState = null;
@@ -909,6 +1113,35 @@ function cancelDrag(e) {
   } else {
     renderRow(state.fromRow);
   }
+}
+
+function attachArrowButton(btn, delta) {
+  let held = false;
+  btn.addEventListener("pointerdown", (e) => {
+    if (!paused) return;
+    e.stopPropagation();
+    held = true;
+    cancelHintAuto();
+    holdHintProgress();
+  });
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!paused) return;
+    held = false;
+    slideHint(delta, true);
+  });
+  btn.addEventListener("pointercancel", () => {
+    if (held && paused) {
+      held = false;
+      scheduleHintAuto(HINT_INTERACT_MS);
+    }
+  });
+  btn.addEventListener("pointerleave", () => {
+    if (held && paused) {
+      held = false;
+      scheduleHintAuto(HINT_INTERACT_MS);
+    }
+  });
 }
 
 function tickBelt(ts) {
@@ -978,6 +1211,9 @@ function resetGame() {
   lastTileTakenPass = 0;
   gameOver = false;
   paused = false;
+  hintDrag = null;
+  clearHintTimers();
+  pauseOverlayEl.classList.add("is-hidden");
   gameoverOverlayEl.classList.add("is-hidden");
   cancelDrag();
   for (let r = 0; r < board.length; r++) {
@@ -1022,11 +1258,36 @@ playAgainBtn.addEventListener("click", () => {
 });
 
 pauseBtn.addEventListener("click", () => {
-  if (!gameStarted || gameOver) return;
-  cancelDrag();
-  paused = !paused;
-  lastFrameTime = 0;
-  updateHud();
+  if (paused) {
+    closePause();
+  } else {
+    openPause();
+  }
+});
+
+resumeBtn.addEventListener("click", closePause);
+
+attachArrowButton(hintPrevBtn, -1);
+attachArrowButton(hintNextBtn, 1);
+
+hintsViewportEl.addEventListener("pointerdown", (e) => {
+  if (!paused || hintDrag) return;
+  if (e.button !== 0 && e.pointerType === "mouse") return;
+  e.stopPropagation();
+  finalizeHintSlide();
+  cancelHintAuto();
+  holdHintProgress();
+  hintDrag = {
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    dx: 0
+  };
+});
+
+hintsPanelEl.addEventListener("pointerdown", (e) => {
+  if (!paused) return;
+  if (e.target.closest("#hints-viewport, .hint-arrow")) return;
+  scheduleHintAuto(HINT_INTERACT_MS);
 });
 
 soundBtn.addEventListener("click", () => {
@@ -1049,6 +1310,7 @@ window.addEventListener("resize", () => {
 });
 
 loadHighScore();
+populateHintSlides();
 updateHud();
 updateLights();
 computeLayout();

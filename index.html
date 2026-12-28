@@ -28,6 +28,11 @@
       <section id="belt-lane" aria-label="LETTER CONVEYOR BELT">
         <div id="belt-track"></div>
       </section>
+      <div id="indicator-rail" aria-label="MISSED PASS INDICATORS">
+        <div class="indicator-light" data-light="1"></div>
+        <div class="indicator-light" data-light="2"></div>
+        <div class="indicator-light" data-light="3"></div>
+      </div>
       <section id="grid-panel" aria-label="WORD ROWS"></section>
     </main>
 
@@ -39,12 +44,26 @@
         <div id="start-best" class="start-best">BEST: 0</div>
         <div id="dict-status" class="dict-status">LOADING WORDS...</div>
         <div class="rules-list">
-          <div class="rule-item">DRAG LETTERS FROM THE BELT</div>
-          <div class="rule-item">REARRANGE TILES ON THE BOARD</div>
-          <div class="rule-item">NO DISCARDING LETTERS</div>
-          <div class="rule-item">TAP A GREEN ROW TO SCORE</div>
+          <div class="rule-item">26 TILES PER LOOP</div>
+          <div class="rule-item">UNUSED LETTERS DUPLICATE &amp; BUMP</div>
+          <div class="rule-item">NO REPEATING SCORED WORDS</div>
+          <div class="rule-item">3 EMPTY PASSES = GAME OVER</div>
         </div>
         <button id="play-btn" class="play-btn" type="button">PLAY</button>
+      </div>
+    </div>
+
+    <div id="gameover-overlay" class="is-hidden">
+      <div class="start-card">
+        <h1 class="game-title">GAME OVER</h1>
+        <div id="gameover-best-tag" class="new-best-tag is-hidden">NEW BEST!</div>
+        <div class="rules-list">
+          <div class="rule-item">3 PASSES WITHOUT A TILE</div>
+          <div id="gameover-score" class="rule-item">SCORE: 0</div>
+          <div id="gameover-best" class="rule-item">BEST: 0</div>
+          <div id="gameover-words" class="rule-item">WORDS: 0</div>
+        </div>
+        <button id="play-again-btn" class="play-btn" type="button">PLAY AGAIN</button>
       </div>
     </div>
   </div>

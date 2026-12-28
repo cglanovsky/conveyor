@@ -33,40 +33,55 @@ const soundBtn = document.getElementById("sound-btn");
 const resetBtn = document.getElementById("reset-btn");
 const beltLaneEl = document.getElementById("belt-lane");
 const beltTrackEl = document.getElementById("belt-track");
+const indicatorLights = document.querySelectorAll(".indicator-light");
 const gridPanelEl = document.getElementById("grid-panel");
 const floatLayerEl = document.getElementById("float-layer");
 const startOverlayEl = document.getElementById("start-overlay");
 const playBtn = document.getElementById("play-btn");
+const gameoverOverlayEl = document.getElementById("gameover-overlay");
+const gameoverBestTagEl = document.getElementById("gameover-best-tag");
+const gameoverScoreEl = document.getElementById("gameover-score");
+const gameoverBestEl = document.getElementById("gameover-best");
+const gameoverWordsEl = document.getElementById("gameover-words");
+const playAgainBtn = document.getElementById("play-again-btn");
 
 let wordSet = new Set(FALLBACK_WORDS);
+let usedWords = new Set();
 let score = 0;
 let highScore = 0;
+let beatBestThisRun = false;
 let gameStarted = false;
+let gameOver = false;
 let paused = false;
 let muted = false;
 let resetConfirmTimer = null;
 let audioCtx = null;
 
-let tileSize = 52;
+let tileSize = 50;
 let beltGap = 5;
 let gridGap = 5;
 let rowGap = 12;
-let beltWidth = 68;
+let beltWidth = 66;
 let lastLayoutW = 0;
 let lastLayoutH = 0;
 
 let board = [];
 let rowValid = [];
+let rowDuplicate = [];
 let rowClearing = [];
 
 let beltItems = [];
 let beltEls = new Map();
 let beltScroll = 0;
 let nextBeltId = 1;
-let spawnPass = 1;
-let spawnLetterIdx = -1;
-let spawnRemaining = 0;
+let currentPass = 1;
+let pendingCounts = {};
+let bumpedLetters = new Set();
+let currentLoopList = [];
+let loopCursor = 0;
 let passStats = {};
+let idlePasses = 0;
+let lastTileTakenPass = 0;
 let lastFrameTime = 0;
 
 let dragState = null;
@@ -162,28 +177,39 @@ function ensureAudio() {
   }
 }
 
-function playScoreSound() {
+function playToneSequence(notes, type, peakGain, step, duration) {
   if (muted) return;
   try {
     ensureAudio();
     if (!audioCtx) return;
     const now = audioCtx.currentTime;
-    const notes = [523.25, 659.25];
     notes.forEach((freq, idx) => {
-      const start = now + idx * 0.065;
+      const start = now + idx * step;
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-      osc.type = "sine";
+      osc.type = type;
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(0.11, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
+      gain.gain.linearRampToValueAtTime(peakGain, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.start(start);
-      osc.stop(start + 0.26);
+      osc.stop(start + duration + 0.02);
     });
   } catch (err) {}
+}
+
+function playScoreSound() {
+  playToneSequence([523.25, 659.25], "sine", 0.11, 0.065, 0.24);
+}
+
+function playRejectSound() {
+  playToneSequence([210, 175], "triangle", 0.09, 0.08, 0.14);
+}
+
+function playGameOverSound() {
+  playToneSequence([392, 329.63, 261.63], "triangle", 0.1, 0.13, 0.28);
 }
 
 function updateHud() {
@@ -196,31 +222,93 @@ function updateHud() {
   soundBtn.classList.toggle("is-active", muted);
 }
 
-function computeNextCount(prevSpawned, prevUsed) {
-  if (prevUsed === 0) return prevSpawned + 1;
-  return Math.max(1, prevSpawned - prevUsed);
+function updateLights() {
+  for (let i = 0; i < indicatorLights.length; i++) {
+    indicatorLights[i].classList.toggle("is-on", i < idlePasses);
+  }
 }
 
-function ensurePassStats(passNum) {
-  if (!passStats[passNum]) {
-    passStats[passNum] = {};
+function initPendingCounts() {
+  pendingCounts = {};
+  for (let i = 0; i < ALPHABET.length; i++) {
+    pendingCounts[ALPHABET[i]] = 1;
   }
+  bumpedLetters = new Set();
+}
+
+function buildLoopList(counts) {
+  const list = [];
+  for (let i = 0; i < ALPHABET.length; i++) {
+    const ch = ALPHABET[i];
+    const n = counts[ch] || 0;
+    for (let k = 0; k < n; k++) {
+      list.push(ch);
+    }
+  }
+  return list;
+}
+
+function initPassStats(passNum, list) {
+  const stats = {};
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i];
+    if (!stats[ch]) {
+      stats[ch] = { spawned: 0, used: 0, exited: 0 };
+    }
+    stats[ch].spawned++;
+  }
+  passStats[passNum] = stats;
 }
 
 function pruneOldPassStats() {
-  let minActivePass = spawnPass;
+  let minActivePass = currentPass;
   for (let i = 0; i < beltItems.length; i++) {
     if (beltItems[i].pass < minActivePass) minActivePass = beltItems[i].pass;
   }
-  if (dragState && dragState.source === "belt" && dragState.item.pass < minActivePass) {
-    minActivePass = dragState.item.pass;
-  }
   Object.keys(passStats).forEach((key) => {
     const p = Number(key);
-    if (p < minActivePass - 1 && p < spawnPass - 1) {
+    if (p < minActivePass - 1) {
       delete passStats[key];
     }
   });
+}
+
+function duplicateAndBump(letter) {
+  if (!pendingCounts[letter] || pendingCounts[letter] <= 0) return;
+
+  let minPts = Infinity;
+  let candidates = [];
+  for (let i = 0; i < ALPHABET.length; i++) {
+    const ch = ALPHABET[i];
+    if (ch === letter) continue;
+    if (pendingCounts[ch] > 0 && !bumpedLetters.has(ch)) {
+      const pts = LETTER_POINTS[ch];
+      if (pts < minPts) {
+        minPts = pts;
+        candidates = [ch];
+      } else if (pts === minPts) {
+        candidates.push(ch);
+      }
+    }
+  }
+
+  if (candidates.length === 0) return;
+  const victim = candidates[Math.floor(Math.random() * candidates.length)];
+  pendingCounts[letter]++;
+  pendingCounts[victim]--;
+  if (pendingCounts[victim] === 0) {
+    bumpedLetters.add(victim);
+  }
+}
+
+function handleTileExited(item) {
+  const stats = passStats[item.pass];
+  if (!stats || !stats[item.letter]) return;
+  const entry = stats[item.letter];
+  entry.exited++;
+  if (entry.exited === entry.spawned && entry.used === 0) {
+    duplicateAndBump(item.letter);
+  }
 }
 
 function createBeltElement(item) {
@@ -247,41 +335,30 @@ function spawnNextBeltItem(startY) {
     y = last.y + last.h + beltGap;
   }
 
-  if (spawnRemaining === 0) {
-    spawnLetterIdx++;
-    if (spawnLetterIdx >= ALPHABET.length) {
-      spawnLetterIdx = -1;
-      spawnPass++;
-      pruneOldPassStats();
-      const divider = {
-        id: nextBeltId++,
-        type: "divider",
-        pass: spawnPass,
-        y,
-        h: DIVIDER_HEIGHT
-      };
-      beltItems.push(divider);
-      createBeltElement(divider);
-      return;
-    }
-    const letter = ALPHABET[spawnLetterIdx];
-    ensurePassStats(spawnPass);
-    let nextCount = 1;
-    if (spawnPass > 1 && passStats[spawnPass - 1] && passStats[spawnPass - 1][letter]) {
-      const prev = passStats[spawnPass - 1][letter];
-      nextCount = computeNextCount(prev.spawned, prev.used);
-    }
-    passStats[spawnPass][letter] = { spawned: nextCount, used: 0 };
-    spawnRemaining = nextCount;
+  if (loopCursor >= currentLoopList.length) {
+    loopCursor = 0;
+    currentPass++;
+    pruneOldPassStats();
+    currentLoopList = buildLoopList(pendingCounts);
+    initPassStats(currentPass, currentLoopList);
+    const divider = {
+      id: nextBeltId++,
+      type: "divider",
+      pass: currentPass,
+      y,
+      h: DIVIDER_HEIGHT
+    };
+    beltItems.push(divider);
+    createBeltElement(divider);
+    return;
   }
 
-  const letter = ALPHABET[spawnLetterIdx];
-  spawnRemaining--;
+  const letter = currentLoopList[loopCursor++];
   const item = {
     id: nextBeltId++,
     type: "tile",
     letter,
-    pass: spawnPass,
+    pass: currentPass,
     used: false,
     y,
     h: tileSize
@@ -313,10 +390,12 @@ function resetBelt() {
   beltScroll = 0;
   lastFrameTime = 0;
   beltTrackEl.style.transform = "translate3d(0, 0, 0)";
-  spawnPass = 1;
-  spawnLetterIdx = -1;
-  spawnRemaining = 0;
+  currentPass = 1;
+  initPendingCounts();
+  currentLoopList = buildLoopList(pendingCounts);
+  loopCursor = 0;
   passStats = {};
+  initPassStats(1, currentLoopList);
   fillBeltBottom();
 }
 
@@ -349,12 +428,23 @@ function evaluateRow(r) {
   const row = board[r];
   if (!row || row.some((ch) => ch === null)) {
     rowValid[r] = false;
+    rowDuplicate[r] = false;
     return false;
   }
   const word = row.join("");
-  const valid = wordSet.has(word);
-  rowValid[r] = valid;
-  return valid;
+  if (!wordSet.has(word)) {
+    rowValid[r] = false;
+    rowDuplicate[r] = false;
+    return false;
+  }
+  if (usedWords.has(word)) {
+    rowValid[r] = false;
+    rowDuplicate[r] = true;
+    return false;
+  }
+  rowValid[r] = true;
+  rowDuplicate[r] = false;
+  return true;
 }
 
 function revalidateAllRows() {
@@ -368,7 +458,9 @@ function renderRow(r) {
   const rowEl = gridPanelEl.children[r];
   if (!rowEl) return;
   const isValid = rowValid[r] && !rowClearing[r];
+  const isDup = rowDuplicate[r] && !rowClearing[r];
   rowEl.classList.toggle("is-valid", isValid);
+  rowEl.classList.toggle("is-duplicate", isDup);
 
   const oldBadge = rowEl.querySelector(".row-badge");
   if (oldBadge) oldBadge.remove();
@@ -379,6 +471,12 @@ function renderRow(r) {
     badge.className = "row-badge";
     badge.dataset.row = String(r);
     badge.textContent = `TAP +${scoreWord(word)}`;
+    rowEl.appendChild(badge);
+  } else if (isDup) {
+    const badge = document.createElement("div");
+    badge.className = "row-badge is-duplicate";
+    badge.dataset.row = String(r);
+    badge.textContent = "USED";
     rowEl.appendChild(badge);
   }
 
@@ -391,6 +489,7 @@ function renderRow(r) {
       const tileEl = document.createElement("div");
       tileEl.className = "tile";
       if (isValid) tileEl.classList.add("is-valid");
+      if (isDup) tileEl.classList.add("is-duplicate");
       if (rowClearing[r]) tileEl.classList.add("is-valid", "tile-clearing");
       if (dragState && dragState.source === "grid" && dragState.moved && dragState.fromRow === r && dragState.fromCol === c) {
         tileEl.classList.add("is-dragging-source");
@@ -429,15 +528,16 @@ function computeLayout() {
   }
 
   const headerH = 68;
-  const padX = 24;
-  const laneGap = 14;
-  const beltPad = 16;
-  const nextGridGap = w < 360 ? 4 : 5;
+  const padX = 16;
+  const railW = 22;
+  const laneGap = 8;
+  const beltPad = 14;
+  const nextGridGap = w < 375 ? 4 : 5;
   const nextRowGap = h < 660 ? 10 : 12;
   const nextBeltGap = 5;
-  const fixedW = padX + beltPad + laneGap + nextGridGap * 4 + 10;
-  const nextTileSize = Math.max(38, Math.min(68, Math.floor((w - fixedW) / 6)));
-  const nextBeltWidth = nextTileSize + beltPad + 4;
+  const fixedW = padX + beltPad + railW + laneGap * 2 + nextGridGap * 4 + 8;
+  const nextTileSize = Math.max(36, Math.min(66, Math.floor((w - fixedW) / 6)));
+  const nextBeltWidth = nextTileSize + beltPad + 2;
   const availH = h - headerH - 36;
   const rowStep = nextTileSize + nextRowGap;
   const targetRows = Math.max(3, Math.min(12, Math.floor((availH + nextRowGap) / rowStep)));
@@ -470,6 +570,7 @@ function computeLayout() {
   while (board.length < targetRows) {
     board.push([null, null, null, null, null]);
     rowValid.push(false);
+    rowDuplicate.push(false);
     rowClearing.push(false);
   }
   while (board.length > targetRows) {
@@ -477,6 +578,7 @@ function computeLayout() {
     if (board[last].every((v) => v === null) && !rowClearing[last]) {
       board.pop();
       rowValid.pop();
+      rowDuplicate.pop();
       rowClearing.pop();
     } else {
       break;
@@ -487,45 +589,91 @@ function computeLayout() {
   reflowBelt();
 }
 
-function spawnScorePop(rowEl, pts) {
+function spawnPop(rowEl, text, isReject) {
   const rect = rowEl.getBoundingClientRect();
   const pop = document.createElement("div");
-  pop.className = "score-pop";
-  pop.textContent = `+${pts}`;
+  pop.className = isReject ? "score-pop is-reject" : "score-pop";
+  pop.textContent = text;
   pop.style.left = `${rect.left + rect.width / 2}px`;
   pop.style.top = `${rect.top + rect.height / 2}px`;
   floatLayerEl.appendChild(pop);
   setTimeout(() => pop.remove(), 760);
 }
 
+function rejectRow(r, message) {
+  const rowEl = gridPanelEl.children[r];
+  if (rowEl) {
+    rowEl.classList.remove("row-shake");
+    void rowEl.offsetWidth;
+    rowEl.classList.add("row-shake");
+    spawnPop(rowEl, message, true);
+  }
+  playRejectSound();
+}
+
 function clearRow(r) {
-  if (!rowValid[r] || rowClearing[r]) return;
+  if (gameOver || rowClearing[r]) return;
+  if (rowDuplicate[r]) {
+    rejectRow(r, "ALREADY USED");
+    return;
+  }
+  if (!rowValid[r]) return;
+
   const word = board[r].join("");
   if (!wordSet.has(word)) {
-    rowValid[r] = false;
+    evaluateRow(r);
     renderRow(r);
     return;
   }
+  if (usedWords.has(word)) {
+    evaluateRow(r);
+    renderRow(r);
+    rejectRow(r, "ALREADY USED");
+    return;
+  }
+
   const pts = scoreWord(word);
+  usedWords.add(word);
   rowClearing[r] = true;
   score += pts;
   if (score > highScore) {
     highScore = score;
+    beatBestThisRun = true;
     saveHighScore();
   }
   updateHud();
   playScoreSound();
 
   const rowEl = gridPanelEl.children[r];
-  if (rowEl) spawnScorePop(rowEl, pts);
+  if (rowEl) spawnPop(rowEl, `+${pts}`, false);
   renderRow(r);
+
+  for (let i = 0; i < board.length; i++) {
+    if (i !== r && !rowClearing[i]) {
+      evaluateRow(i);
+      renderRow(i);
+    }
+  }
 
   setTimeout(() => {
     board[r] = [null, null, null, null, null];
     rowValid[r] = false;
+    rowDuplicate[r] = false;
     rowClearing[r] = false;
     renderRow(r);
   }, 260);
+}
+
+function triggerGameOver() {
+  if (gameOver) return;
+  gameOver = true;
+  cancelDrag();
+  playGameOverSound();
+  gameoverScoreEl.textContent = `SCORE: ${score}`;
+  gameoverBestEl.textContent = `BEST: ${highScore}`;
+  gameoverWordsEl.textContent = `WORDS: ${usedWords.size}`;
+  gameoverBestTagEl.classList.toggle("is-hidden", !beatBestThisRun);
+  gameoverOverlayEl.classList.remove("is-hidden");
 }
 
 function createGhost(letter, x, y) {
@@ -598,7 +746,7 @@ function updateHover(x, y) {
 }
 
 function onPointerDown(e) {
-  if (!gameStarted || paused || dragState) return;
+  if (!gameStarted || gameOver || paused || dragState) return;
   if (e.button !== 0 && e.pointerType === "mouse") return;
 
   const badge = e.target.closest(".row-badge");
@@ -655,7 +803,7 @@ function onPointerDown(e) {
     return;
   }
 
-  const rowEl = e.target.closest(".word-row.is-valid");
+  const rowEl = e.target.closest(".word-row.is-valid, .word-row.is-duplicate");
   if (rowEl) {
     e.preventDefault();
     clearRow(Number(rowEl.dataset.row));
@@ -685,12 +833,21 @@ function onPointerMove(e) {
 function finishDrag(e) {
   if (!dragState || e.pointerId !== dragState.pointerId) return;
   const state = dragState;
-  const pos = getDragVisualCoords(e.clientX, e.clientY, state.isTouch);
-  const target = state.moved ? findSlotAt(pos.x, pos.y) : null;
-
   dragState = null;
   removeGhost();
   clearHoverHighlight();
+
+  if (gameOver) {
+    if (state.source === "belt" && state.beltEl) {
+      state.beltEl.classList.remove("is-dragging-source");
+    } else if (state.source === "grid") {
+      renderRow(state.fromRow);
+    }
+    return;
+  }
+
+  const pos = getDragVisualCoords(e.clientX, e.clientY, state.isTouch);
+  const target = state.moved ? findSlotAt(pos.x, pos.y) : null;
 
   if (state.source === "belt") {
     if (state.beltEl) {
@@ -706,6 +863,13 @@ function finishDrag(e) {
       if (passStats[state.item.pass] && passStats[state.item.pass][state.letter]) {
         passStats[state.item.pass][state.letter].used++;
       }
+      if (state.item.pass > lastTileTakenPass) {
+        lastTileTakenPass = state.item.pass;
+      }
+      if (idlePasses > 0) {
+        idlePasses = 0;
+        updateLights();
+      }
       evaluateRow(target.r);
       renderRow(target.r);
     }
@@ -714,7 +878,7 @@ function finishDrag(e) {
 
   if (state.source === "grid") {
     if (!state.moved) {
-      if (rowValid[state.fromRow]) {
+      if (rowValid[state.fromRow] || rowDuplicate[state.fromRow]) {
         clearRow(state.fromRow);
       }
       return;
@@ -747,7 +911,7 @@ function cancelDrag(e) {
 }
 
 function tickBelt(ts) {
-  if (!paused) {
+  if (!paused && !gameOver) {
     if (!lastFrameTime) {
       lastFrameTime = ts;
     } else {
@@ -765,21 +929,37 @@ function tickBelt(ts) {
             el.remove();
             beltEls.delete(removed.id);
           }
-        }
-
-        if (beltScroll > 2000) {
-          const shift = Math.floor(beltScroll);
-          beltScroll -= shift;
-          for (let i = 0; i < beltItems.length; i++) {
-            const item = beltItems[i];
-            item.y -= shift;
-            const el = beltEls.get(item.id);
-            if (el) el.style.top = `${item.y}px`;
+          if (gameStarted && !gameOver) {
+            if (removed.type === "divider") {
+              const finishedPass = removed.pass - 1;
+              if (lastTileTakenPass < finishedPass) {
+                idlePasses++;
+                updateLights();
+                if (idlePasses >= 3) {
+                  triggerGameOver();
+                  break;
+                }
+              }
+            } else {
+              handleTileExited(removed);
+            }
           }
         }
 
-        fillBeltBottom();
-        beltTrackEl.style.transform = `translate3d(0, ${-beltScroll}px, 0)`;
+        if (!gameOver) {
+          if (beltScroll > 2000) {
+            const shift = Math.floor(beltScroll);
+            beltScroll -= shift;
+            for (let i = 0; i < beltItems.length; i++) {
+              const item = beltItems[i];
+              item.y -= shift;
+              const el = beltEls.get(item.id);
+              if (el) el.style.top = `${item.y}px`;
+            }
+          }
+          fillBeltBottom();
+          beltTrackEl.style.transform = `translate3d(0, ${-beltScroll}px, 0)`;
+        }
       }
     }
   } else {
@@ -791,15 +971,23 @@ function tickBelt(ts) {
 
 function resetGame() {
   score = 0;
+  beatBestThisRun = false;
+  usedWords.clear();
+  idlePasses = 0;
+  lastTileTakenPass = 0;
+  gameOver = false;
   paused = false;
+  gameoverOverlayEl.classList.add("is-hidden");
   cancelDrag();
   for (let r = 0; r < board.length; r++) {
     board[r] = [null, null, null, null, null];
     rowValid[r] = false;
+    rowDuplicate[r] = false;
     rowClearing[r] = false;
   }
   renderBoard();
   resetBelt();
+  updateLights();
   updateHud();
 }
 
@@ -822,14 +1010,18 @@ function handleResetClick() {
 playBtn.addEventListener("click", () => {
   ensureAudio();
   gameStarted = true;
-  paused = false;
-  lastFrameTime = 0;
+  resetGame();
   startOverlayEl.classList.add("is-hidden");
-  updateHud();
+});
+
+playAgainBtn.addEventListener("click", () => {
+  ensureAudio();
+  gameStarted = true;
+  resetGame();
 });
 
 pauseBtn.addEventListener("click", () => {
-  if (!gameStarted) return;
+  if (!gameStarted || gameOver) return;
   cancelDrag();
   paused = !paused;
   lastFrameTime = 0;
@@ -857,6 +1049,7 @@ window.addEventListener("resize", () => {
 
 loadHighScore();
 updateHud();
+updateLights();
 computeLayout();
 resetBelt();
 loadWordList();

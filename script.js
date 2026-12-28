@@ -560,6 +560,9 @@ function resetBelt() {
   loopCursor = 0;
   passStats = {};
   initPassStats(1, currentLoopList);
+  const laneH = beltLaneEl.clientHeight || 600;
+  const startY = Math.max(8, Math.floor((laneH - tileSize) / 2));
+  spawnNextBeltItem(startY);
   fillBeltBottom();
 }
 

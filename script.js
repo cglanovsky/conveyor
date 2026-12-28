@@ -20,7 +20,7 @@ const FALLBACK_WORDS = [
 const HINTS = [
   "Stock up on common letters when you have the chance even if you aren't sure how you'll use them yet.",
   "Guard L, N, R, S, and T first. Lowest-value consonants are bumped out first when letters go unused.",
-  "Vowels are safe. A, E, I, O, and U can never be bumped, so grab a disappearing consonant first.",
+  "Vowels stay fixed at one per pass. A, E, I, O, and U never duplicate or get bumped.",
   "Watch out for Q, Z, J, and X. Letting them pass duplicates them and bumps a 1-point consonant.",
   "Or duplicate big letters on purpose to set up huge scores, if you can spare the consonant.",
   "Keep a few open slots for breathing room. With no discard, a full board is hard to rearrange.",
@@ -438,7 +438,7 @@ function pruneOldPassStats() {
 }
 
 function duplicateAndBump(letter) {
-  if (!pendingCounts[letter] || pendingCounts[letter] <= 0) return;
+  if (VOWELS.has(letter) || !pendingCounts[letter] || pendingCounts[letter] <= 0) return;
 
   let minPts = Infinity;
   let candidates = [];

@@ -20,6 +20,7 @@ const FALLBACK_WORDS = [
 const STATS_KEY = "gameNameTbdStatsV1";
 const WORD_CACHE_KEY = "gameNameTbdWordCacheV1";
 const BELT_SPEED = 36;
+const DIVIDER_HEIGHT = 18;
 const DRAG_THRESHOLD = 10;
 
 const appEl = document.getElementById("app");
@@ -47,10 +48,12 @@ let resetConfirmTimer = null;
 let audioCtx = null;
 
 let tileSize = 52;
-let beltGap = 8;
+let beltGap = 5;
 let gridGap = 5;
 let rowGap = 12;
 let beltWidth = 68;
+let lastLayoutW = 0;
+let lastLayoutH = 0;
 
 let board = [];
 let rowValid = [];
@@ -58,6 +61,7 @@ let rowClearing = [];
 
 let beltItems = [];
 let beltEls = new Map();
+let beltScroll = 0;
 let nextBeltId = 1;
 let spawnPass = 1;
 let spawnLetterIdx = -1;
@@ -204,7 +208,13 @@ function ensurePassStats(passNum) {
 }
 
 function pruneOldPassStats() {
-  const minActivePass = beltItems.reduce((min, item) => Math.min(min, item.pass), spawnPass);
+  let minActivePass = spawnPass;
+  for (let i = 0; i < beltItems.length; i++) {
+    if (beltItems[i].pass < minActivePass) minActivePass = beltItems[i].pass;
+  }
+  if (dragState && dragState.source === "belt" && dragState.item.pass < minActivePass) {
+    minActivePass = dragState.item.pass;
+  }
   Object.keys(passStats).forEach((key) => {
     const p = Number(key);
     if (p < minActivePass - 1 && p < spawnPass - 1) {
@@ -224,7 +234,7 @@ function createBeltElement(item) {
     el.classList.add("tile");
     el.innerHTML = `<span class="tile-letter">${item.letter}</span><span class="tile-pts">${LETTER_POINTS[item.letter]}</span>`;
   }
-  el.style.transform = `translate3d(-50%, ${item.y}px, 0)`;
+  el.style.top = `${item.y}px`;
   beltTrackEl.appendChild(el);
   beltEls.set(item.id, el);
   return el;
@@ -248,7 +258,7 @@ function spawnNextBeltItem(startY) {
         type: "divider",
         pass: spawnPass,
         y,
-        h: 22
+        h: DIVIDER_HEIGHT
       };
       beltItems.push(divider);
       createBeltElement(divider);
@@ -282,12 +292,12 @@ function spawnNextBeltItem(startY) {
 
 function fillBeltBottom() {
   const laneH = beltLaneEl.clientHeight || 600;
-  const threshold = laneH + (tileSize + beltGap) * 2;
+  const threshold = beltScroll + laneH + (tileSize + beltGap) * 2;
   let guard = 0;
   while (guard < 80) {
     guard++;
     if (beltItems.length === 0) {
-      spawnNextBeltItem(10);
+      spawnNextBeltItem(beltScroll + 8);
       continue;
     }
     const last = beltItems[beltItems.length - 1];
@@ -300,6 +310,9 @@ function resetBelt() {
   beltItems = [];
   beltEls.forEach((el) => el.remove());
   beltEls.clear();
+  beltScroll = 0;
+  lastFrameTime = 0;
+  beltTrackEl.style.transform = "translate3d(0, 0, 0)";
   spawnPass = 1;
   spawnLetterIdx = -1;
   spawnRemaining = 0;
@@ -313,15 +326,14 @@ function reflowBelt() {
     return;
   }
   let y = beltItems[0].y;
-  beltItems.forEach((item) => {
-    item.h = item.type === "divider" ? 22 : tileSize;
+  for (let i = 0; i < beltItems.length; i++) {
+    const item = beltItems[i];
+    item.h = item.type === "divider" ? DIVIDER_HEIGHT : tileSize;
     item.y = y;
     const el = beltEls.get(item.id);
-    if (el) {
-      el.style.transform = `translate3d(-50%, ${item.y}px, 0)`;
-    }
+    if (el) el.style.top = `${item.y}px`;
     y += item.h + beltGap;
-  });
+  }
   fillBeltBottom();
 }
 
@@ -412,17 +424,41 @@ function renderBoard() {
 function computeLayout() {
   const w = appEl.clientWidth;
   const h = appEl.clientHeight;
+  if (lastLayoutW && w === lastLayoutW && Math.abs(h - lastLayoutH) < 2) {
+    return;
+  }
+
   const headerH = 68;
   const padX = 24;
   const laneGap = 14;
   const beltPad = 16;
-  gridGap = w < 360 ? 4 : 5;
-  rowGap = h < 660 ? 10 : 12;
-  beltGap = 8;
+  const nextGridGap = w < 360 ? 4 : 5;
+  const nextRowGap = h < 660 ? 10 : 12;
+  const nextBeltGap = 5;
+  const fixedW = padX + beltPad + laneGap + nextGridGap * 4 + 10;
+  const nextTileSize = Math.max(38, Math.min(68, Math.floor((w - fixedW) / 6)));
+  const nextBeltWidth = nextTileSize + beltPad + 4;
+  const availH = h - headerH - 36;
+  const rowStep = nextTileSize + nextRowGap;
+  const targetRows = Math.max(3, Math.min(12, Math.floor((availH + nextRowGap) / rowStep)));
 
-  const fixedW = padX + beltPad + laneGap + gridGap * 4 + 10;
-  tileSize = Math.max(38, Math.min(68, Math.floor((w - fixedW) / 6)));
-  beltWidth = tileSize + beltPad + 4;
+  const changed =
+    !lastLayoutW ||
+    nextTileSize !== tileSize ||
+    nextBeltGap !== beltGap ||
+    nextGridGap !== gridGap ||
+    nextRowGap !== rowGap ||
+    targetRows !== board.length;
+
+  lastLayoutW = w;
+  lastLayoutH = h;
+  if (!changed) return;
+
+  tileSize = nextTileSize;
+  beltGap = nextBeltGap;
+  gridGap = nextGridGap;
+  rowGap = nextRowGap;
+  beltWidth = nextBeltWidth;
 
   const root = document.documentElement.style;
   root.setProperty("--tile-size", `${tileSize}px`);
@@ -430,10 +466,6 @@ function computeLayout() {
   root.setProperty("--row-gap", `${rowGap}px`);
   root.setProperty("--belt-gap", `${beltGap}px`);
   root.setProperty("--belt-w", `${beltWidth}px`);
-
-  const availH = h - headerH - 36;
-  const rowStep = tileSize + rowGap;
-  const targetRows = Math.max(3, Math.min(12, Math.floor((availH + rowGap) / rowStep)));
 
   while (board.length < targetRows) {
     board.push([null, null, null, null, null]);
@@ -661,12 +693,16 @@ function finishDrag(e) {
   clearHoverHighlight();
 
   if (state.source === "belt") {
-    state.beltEl.classList.remove("is-dragging-source");
+    if (state.beltEl) {
+      state.beltEl.classList.remove("is-dragging-source");
+    }
     if (target && board[target.r][target.c] === null) {
       board[target.r][target.c] = state.letter;
       state.item.used = true;
-      state.beltEl.classList.add("is-used");
-      state.beltEl.innerHTML = "";
+      if (state.beltEl) {
+        state.beltEl.classList.add("is-used");
+        state.beltEl.innerHTML = "";
+      }
       if (passStats[state.item.pass] && passStats[state.item.pass][state.letter]) {
         passStats[state.item.pass][state.letter].used++;
       }
@@ -704,39 +740,50 @@ function cancelDrag(e) {
   removeGhost();
   clearHoverHighlight();
   if (state.source === "belt") {
-    state.beltEl.classList.remove("is-dragging-source");
+    if (state.beltEl) state.beltEl.classList.remove("is-dragging-source");
   } else {
     renderRow(state.fromRow);
   }
 }
 
 function tickBelt(ts) {
-  if (!lastFrameTime) lastFrameTime = ts;
-  const dt = Math.min(0.05, (ts - lastFrameTime) / 1000);
-  lastFrameTime = ts;
+  if (!paused) {
+    if (!lastFrameTime) {
+      lastFrameTime = ts;
+    } else {
+      const rawDt = (ts - lastFrameTime) / 1000;
+      lastFrameTime = ts;
+      if (rawDt > 0 && rawDt < 0.15) {
+        const dt = Math.min(rawDt, 0.05);
+        const speed = gameStarted ? BELT_SPEED : BELT_SPEED * 0.55;
+        beltScroll += speed * dt;
 
-  const freezeBelt = paused || (dragState && dragState.source === "belt");
-  if (!freezeBelt && beltItems.length > 0) {
-    const speed = gameStarted ? BELT_SPEED : BELT_SPEED * 0.55;
-    const dy = speed * dt;
-    for (let i = 0; i < beltItems.length; i++) {
-      const item = beltItems[i];
-      item.y -= dy;
-      const el = beltEls.get(item.id);
-      if (el) {
-        el.style.transform = `translate3d(-50%, ${item.y}px, 0)`;
+        while (beltItems.length > 0 && beltItems[0].y + beltItems[0].h < beltScroll - beltGap * 2) {
+          const removed = beltItems.shift();
+          const el = beltEls.get(removed.id);
+          if (el) {
+            el.remove();
+            beltEls.delete(removed.id);
+          }
+        }
+
+        if (beltScroll > 2000) {
+          const shift = Math.floor(beltScroll);
+          beltScroll -= shift;
+          for (let i = 0; i < beltItems.length; i++) {
+            const item = beltItems[i];
+            item.y -= shift;
+            const el = beltEls.get(item.id);
+            if (el) el.style.top = `${item.y}px`;
+          }
+        }
+
+        fillBeltBottom();
+        beltTrackEl.style.transform = `translate3d(0, ${-beltScroll}px, 0)`;
       }
     }
-
-    while (beltItems.length > 0 && beltItems[0].y + beltItems[0].h < -beltGap) {
-      const removed = beltItems.shift();
-      const el = beltEls.get(removed.id);
-      if (el) {
-        el.remove();
-        beltEls.delete(removed.id);
-      }
-    }
-    fillBeltBottom();
+  } else {
+    lastFrameTime = 0;
   }
 
   requestAnimationFrame(tickBelt);
@@ -776,6 +823,7 @@ playBtn.addEventListener("click", () => {
   ensureAudio();
   gameStarted = true;
   paused = false;
+  lastFrameTime = 0;
   startOverlayEl.classList.add("is-hidden");
   updateHud();
 });
@@ -784,6 +832,7 @@ pauseBtn.addEventListener("click", () => {
   if (!gameStarted) return;
   cancelDrag();
   paused = !paused;
+  lastFrameTime = 0;
   updateHud();
 });
 

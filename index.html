@@ -53,6 +53,55 @@
       </div>
     </div>
 
+    <div id="pause-overlay" class="is-hidden" aria-modal="true" role="dialog" aria-label="GAME PAUSED">
+      <div class="pause-card">
+        <h1 class="pause-title">PAUSED</h1>
+        <div class="pause-stats">
+          <div class="pause-stat">SCORE: <span id="pause-score">0</span></div>
+          <div class="pause-stat">BEST: <span id="pause-best">0</span></div>
+        </div>
+
+        <section id="hints-panel" class="pause-section hints-panel" aria-label="STRATEGY HINTS">
+          <div class="section-header">
+            <span class="section-title">HINTS</span>
+            <span id="hint-counter" class="section-count">1 / 13</span>
+          </div>
+          <div class="hints-row">
+            <button id="hint-prev-btn" class="hint-arrow" type="button" aria-label="PREVIOUS HINT">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M15 5L8 12L15 19" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <div id="hints-viewport" class="hints-viewport">
+              <div id="hints-track" class="hints-track">
+                <div id="hint-slide-prev" class="hint-slide is-prev"></div>
+                <div id="hint-slide-curr" class="hint-slide is-curr"></div>
+                <div id="hint-slide-next" class="hint-slide is-next"></div>
+              </div>
+              <div class="hint-progress-bar">
+                <div id="hint-progress-fill" class="hint-progress-fill"></div>
+              </div>
+            </div>
+            <button id="hint-next-btn" class="hint-arrow" type="button" aria-label="NEXT HINT">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 5L16 12L9 19" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+        </section>
+
+        <section class="pause-section used-words-panel" aria-label="USED WORDS">
+          <div class="section-header">
+            <span class="section-title">USED WORDS</span>
+            <span id="used-words-count" class="section-count">0</span>
+          </div>
+          <div id="used-words-list" class="used-words-list"></div>
+        </section>
+
+        <button id="resume-btn" class="play-btn" type="button">RESUME</button>
+      </div>
+    </div>
+
     <div id="gameover-overlay" class="is-hidden">
       <div class="start-card">
         <h1 class="game-title">GAME OVER</h1>

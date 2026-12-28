@@ -250,7 +250,7 @@ function spawnNextBeltItem(startY) {
   if (spawnRemaining === 0) {
     spawnLetterIdx++;
     if (spawnLetterIdx >= ALPHABET.length) {
-      spawnLetterIdx = 0;
+      spawnLetterIdx = -1;
       spawnPass++;
       pruneOldPassStats();
       const divider = {
